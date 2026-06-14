@@ -127,6 +127,8 @@ class ApprenticeProgress(ApprenticeProgressBase):
     status: str
     started_at: datetime
     completed_at: Optional[datetime] = None
+    exam_score: Optional[int] = None
+    required_works_met: bool = False
 
     class Config:
         from_attributes = True
@@ -203,3 +205,80 @@ class CraftStats(BaseModel):
     graduated_count: int
     max_generation: int
     total_artisans: int
+
+
+class GradeScoreRule(BaseModel):
+    grade: str
+    score_min: int
+    score_max: int
+    description: str
+
+
+class StageAssessmentDetail(BaseModel):
+    stage_id: int
+    stage_name: str
+    required_works: int
+    submitted_works: int
+    assessed_works: int
+    works_avg_score: Optional[float] = None
+    exam_score: Optional[int] = None
+    required_works_met: bool
+    can_advance: bool
+    works: List[WorkDetail] = []
+
+
+class HeritageHealthDimension(BaseModel):
+    dimension: str
+    dimension_name: str
+    score: float
+    weight: float
+    weighted_score: float
+    detail: str
+
+
+class HeritageHealth(BaseModel):
+    craft_id: int
+    craft_name: str
+    total_score: float
+    health_level: str
+    is_endangered: bool
+    dimensions: List[HeritageHealthDimension]
+    warning_reasons: List[str]
+    suggestions: List[str]
+    active_apprentices: int
+    recent_graduated_5y: int
+    recent_graduated_3y: int
+    lineage_has_next_gen: bool
+    youngest_generation: int
+    youngest_gen_active_masters: int
+    assessed_at: datetime
+
+
+class EndangeredAlert(BaseModel):
+    rank: int
+    craft_id: int
+    craft_name: str
+    health_score: float
+    health_level: str
+    active_apprentices: int
+    recent_graduated: int
+    total_artisans: int
+    max_generation: int
+    warning_reasons: List[str]
+    suggestions: List[str]
+
+
+class EndangeredAlertList(BaseModel):
+    generated_at: datetime
+    threshold: float
+    endangered_count: int
+    watchlist_count: int
+    healthy_count: int
+    alerts: List[EndangeredAlert]
+
+
+class ExamAssessRequest(BaseModel):
+    apprenticeship_id: int
+    assessor_id: int
+    force_pass: Optional[bool] = False
+    comment: Optional[str] = None

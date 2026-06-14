@@ -105,6 +105,8 @@ class ApprenticeProgress(Base):
     status = Column(String(20), default="in_progress")
     started_at = Column(DateTime, default=datetime.utcnow)
     completed_at = Column(DateTime)
+    exam_score = Column(Integer)
+    required_works_met = Column(Boolean, default=False)
 
     apprenticeship = relationship("Apprenticeship", back_populates="progress_records")
     stage = relationship("Stage")

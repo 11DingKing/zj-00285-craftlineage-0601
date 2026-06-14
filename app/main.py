@@ -8,8 +8,8 @@ models.Base.metadata.create_all(bind=engine)
 
 app = FastAPI(
     title="传统修复技艺师徒传习服务端",
-    description="登记传统修复技艺（锔瓷、金缮、古籍修复等）的传承人、师徒传习谱系、阶段进阶与作品评定",
-    version="1.0.0",
+    description="登记传统修复技艺（锔瓷、金缮、古籍修复等）的传承人、师徒传习谱系、阶段进阶与作品评定；新增传承健康度评估、濒危预警、作品评级折算考核成绩等功能。",
+    version="1.1.0",
 )
 
 
@@ -17,8 +17,14 @@ app = FastAPI(
 def root():
     return {
         "name": "传统修复技艺师徒传习服务端",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "docs": "/docs",
+        "new_features": [
+            "传承健康度评估（四维加权评分）",
+            "濒危预警名单",
+            "作品评级折算考核成绩，影响徒弟进阶",
+            "阶段考核作品明细",
+        ],
     }
 
 
@@ -33,6 +39,33 @@ def create_craft(craft: schemas.CraftCreate, db: Session = Depends(get_db)):
 @app.get("/crafts/", response_model=List[schemas.Craft], tags=["技艺管理"])
 def list_crafts(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
     return crud.get_crafts(db, skip=skip, limit=limit)
+
+
+@app.get(
+    "/crafts/endangered",
+    response_model=schemas.EndangeredAlertList,
+    tags=["传承健康度"],
+    summary="全技艺濒危预警名单",
+)
+def get_endangered_alerts(
+    threshold: Optional[float] = None,
+    db: Session = Depends(get_db),
+):
+    t = threshold if threshold is not None else crud.WATCHLIST_THRESHOLD
+    return crud.get_endangered_alert_list(db, threshold=t)
+
+
+@app.get(
+    "/crafts/{craft_id}/health",
+    response_model=schemas.HeritageHealth,
+    tags=["传承健康度"],
+    summary="获取某技艺传承健康度评估详情",
+)
+def get_craft_health(craft_id: int, db: Session = Depends(get_db)):
+    craft = crud.get_craft(db, craft_id=craft_id)
+    if not craft:
+        raise HTTPException(status_code=404, detail="技艺不存在")
+    return crud.compute_heritage_health(db, craft_id=craft_id)
 
 
 @app.get("/crafts/{craft_id}", response_model=schemas.CraftDetail, tags=["技艺管理"])
@@ -65,7 +98,7 @@ def list_stages(craft_id: int, db: Session = Depends(get_db)):
 def create_artisan(artisan: schemas.ArtisanCreate, db: Session = Depends(get_db)):
     db_craft = crud.get_craft(db, craft_id=artisan.craft_id)
     if not db_craft:
-        raise HTTPException(status_code=404, detail="所属技艺不存在")
+        raise HTTPException(status_code=400, detail="所属技艺不存在")
     return crud.create_artisan(db=db, artisan=artisan)
 
 
@@ -157,10 +190,68 @@ def get_progress(apprenticeship_id: int, db: Session = Depends(get_db)):
     return crud.get_all_progress(db, apprenticeship_id=apprenticeship_id)
 
 
+@app.get(
+    "/apprenticeships/{apprenticeship_id}/assessment-detail",
+    response_model=schemas.StageAssessmentDetail,
+    tags=["阶段考核"],
+    summary="获取当前阶段的作品考核明细（含作品提交/评级/折算成绩）",
+)
+def get_stage_assessment(apprenticeship_id: int, db: Session = Depends(get_db)):
+    ship = crud.get_apprenticeship(db, apprenticeship_id=apprenticeship_id)
+    if not ship:
+        raise HTTPException(status_code=404, detail="师徒关系不存在")
+    detail = crud.get_stage_assessment_detail(db, apprenticeship_id=apprenticeship_id)
+    if not detail:
+        raise HTTPException(status_code=400, detail="当前没有进行中的阶段")
+    return detail
+
+
+@app.post(
+    "/apprenticeships/{apprenticeship_id}/assess-formal",
+    response_model=schemas.ApprenticeProgress,
+    tags=["阶段考核"],
+    summary="正式综合考核（基于作品评级折算成绩，决定是否进阶）",
+)
+def assess_formal(
+    apprenticeship_id: int,
+    req: schemas.ExamAssessRequest,
+    db: Session = Depends(get_db),
+):
+    ship = crud.get_apprenticeship(db, apprenticeship_id=apprenticeship_id)
+    if not ship:
+        raise HTTPException(status_code=404, detail="师徒关系不存在")
+    assessor = crud.get_artisan(db, artisan_id=req.assessor_id)
+    if not assessor:
+        raise HTTPException(status_code=404, detail="评定人不存在")
+    detail = crud.get_stage_assessment_detail(db, apprenticeship_id=apprenticeship_id)
+    if not detail:
+        raise HTTPException(status_code=400, detail="当前没有进行中的阶段")
+    if not req.force_pass and not detail.can_advance:
+        msgs = []
+        if not detail.required_works_met:
+            msgs.append(f"作品数量不足（需{detail.required_works}件，已提交{detail.submitted_works}件）")
+        if detail.exam_score is None or detail.exam_score < crud.PASSING_EXAM_SCORE:
+            msgs.append(f"考核成绩不达标（需≥{crud.PASSING_EXAM_SCORE}分，当前{detail.exam_score if detail.exam_score is not None else '无成绩'}分")
+        raise HTTPException(
+            status_code=400,
+            detail="；".join(msgs) + "。或设置 force_pass=true 特批通过。",
+        )
+    progress = crud.assess_stage_with_works(
+        db,
+        apprenticeship_id=apprenticeship_id,
+        assessor_id=req.assessor_id,
+        force_pass=req.force_pass,
+    )
+    if not progress:
+        raise HTTPException(status_code=400, detail="当前没有进行中的阶段")
+    return progress
+
+
 @app.post(
     "/apprenticeships/{apprenticeship_id}/assess",
     response_model=schemas.ApprenticeProgress,
     tags=["阶段考核"],
+    summary="简易阶段考核（兼容旧接口，仍可用）",
 )
 def assess_current_stage(
     apprenticeship_id: int, passed: bool, db: Session = Depends(get_db)
@@ -172,6 +263,11 @@ def assess_current_stage(
     if not progress:
         raise HTTPException(status_code=400, detail="当前没有进行中的阶段")
     return progress
+
+
+@app.get("/grade-rules", response_model=List[schemas.GradeScoreRule], tags=["作品评定"], summary="作品等级与评分折算分数对应规则")
+def list_grade_rules():
+    return crud.GRADE_SCORE_RULES
 
 
 @app.post("/works/", response_model=schemas.Work, tags=["作品管理"])

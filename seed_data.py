@@ -1,5 +1,6 @@
 import sys
 import os
+from datetime import datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -7,6 +8,11 @@ from app.database import SessionLocal, engine
 from app import models, crud, schemas
 
 models.Base.metadata.create_all(bind=engine)
+
+
+def _graduate(ship, months_ago: int):
+    ship.status = "graduated"
+    ship.end_date = datetime.utcnow() - timedelta(days=30 * months_ago)
 
 
 def seed():
@@ -169,6 +175,78 @@ def seed():
         )
         print(f"已为{craft_jinshan.name}创建3个阶段")
 
+        craft_guji = crud.create_craft(
+            db,
+            schemas.CraftCreate(
+                name="古籍修复",
+                code="GUJI",
+                origin_intro="古籍修复是中国传统文献保护技艺，始于唐代，兴盛于明清，有\"书郎中\"、\"补书匠\"之谓。修复师以纸张、浆糊、针线为媒，对虫蛀、水浸、散页、脱线的古籍进行脱酸、补缀、托裱、装订，使残破损毁的典籍重获新生。此技艺需通晓历代纸张、版刻、装帧形制，被誉为\"续命丹青之手\"。",
+            ),
+        )
+        print(f"已创建技艺: {craft_guji.name}（濒危技艺样例）")
+
+        crud.create_stage(
+            db,
+            schemas.StageCreate(
+                name="入门",
+                order_index=1,
+                description="认识古籍版本、纸张与基本修补工具",
+                required_works=2,
+                requirements=[
+                    schemas.StageRequirementCreate(
+                        subject_name="纸张识别",
+                        description="麻纸、皮纸、竹纸等历代纸张的识别与选配",
+                    ),
+                    schemas.StageRequirementCreate(
+                        subject_name="浆糊制作",
+                        description="天然小麦淀粉浆糊的熬制与使用",
+                    ),
+                ],
+            ),
+            craft_id=craft_guji.id,
+        )
+        crud.create_stage(
+            db,
+            schemas.StageCreate(
+                name="学徒",
+                order_index=2,
+                description="掌握补洞、溜口、接脑等基础修补技法",
+                required_works=4,
+                requirements=[
+                    schemas.StageRequirementCreate(
+                        subject_name="虫蛀补洞",
+                        description="以相近古纸用浆糊修补虫蛀孔洞",
+                    ),
+                    schemas.StageRequirementCreate(
+                        subject_name="托裱复背",
+                        description="在书叶背面托以新纸，加固纸基",
+                    ),
+                ],
+            ),
+            craft_id=craft_guji.id,
+        )
+        crud.create_stage(
+            db,
+            schemas.StageCreate(
+                name="出师",
+                order_index=3,
+                description="独立完成善本、珍本的整套修复流程",
+                required_works=3,
+                requirements=[
+                    schemas.StageRequirementCreate(
+                        subject_name="线装重装",
+                        description="四眼线装、六眼线装、金镶玉装等装帧形制",
+                    ),
+                    schemas.StageRequirementCreate(
+                        subject_name="文献脱酸",
+                        description="对酸化纸张进行碱化脱酸处理",
+                    ),
+                ],
+            ),
+            craft_id=craft_guji.id,
+        )
+        print(f"已为{craft_guji.name}创建3个阶段")
+
         juci_gen1 = crud.create_artisan(
             db,
             schemas.ArtisanCreate(
@@ -268,7 +346,7 @@ def seed():
                 craft_id=craft_juci.id,
             ),
         )
-        ship1.status = "graduated"
+        _graduate(ship1, 56)
         db.commit()
         ship2 = crud.create_apprenticeship(
             db,
@@ -278,7 +356,7 @@ def seed():
                 craft_id=craft_juci.id,
             ),
         )
-        ship2.status = "graduated"
+        _graduate(ship2, 50)
         db.commit()
         ship3 = crud.create_apprenticeship(
             db,
@@ -288,7 +366,7 @@ def seed():
                 craft_id=craft_juci.id,
             ),
         )
-        ship3.status = "graduated"
+        _graduate(ship3, 28)
         db.commit()
         ship4 = crud.create_apprenticeship(
             db,
@@ -298,7 +376,7 @@ def seed():
                 craft_id=craft_juci.id,
             ),
         )
-        ship4.status = "graduated"
+        _graduate(ship4, 20)
         db.commit()
         ship5 = crud.create_apprenticeship(
             db,
@@ -316,7 +394,7 @@ def seed():
                 craft_id=craft_juci.id,
             ),
         )
-        ship6.status = "graduated"
+        _graduate(ship6, 8)
         db.commit()
         ship7 = crud.create_apprenticeship(
             db,
@@ -326,7 +404,7 @@ def seed():
                 craft_id=craft_juci.id,
             ),
         )
-        print(f"已创建锔瓷谱系 {7} 条师徒关系")
+        print(f"已创建锔瓷谱系 {7} 条师徒关系（近5年出师：ship1~4+6，共5人）")
 
         js_gen1 = crud.create_artisan(
             db,
@@ -407,7 +485,7 @@ def seed():
                 craft_id=craft_jinshan.id,
             ),
         )
-        s_ship1.status = "graduated"
+        _graduate(s_ship1, 58)
         db.commit()
         s_ship2 = crud.create_apprenticeship(
             db,
@@ -417,7 +495,7 @@ def seed():
                 craft_id=craft_jinshan.id,
             ),
         )
-        s_ship2.status = "graduated"
+        _graduate(s_ship2, 52)
         db.commit()
         s_ship3 = crud.create_apprenticeship(
             db,
@@ -427,7 +505,7 @@ def seed():
                 craft_id=craft_jinshan.id,
             ),
         )
-        s_ship3.status = "graduated"
+        _graduate(s_ship3, 32)
         db.commit()
         s_ship4 = crud.create_apprenticeship(
             db,
@@ -437,7 +515,7 @@ def seed():
                 craft_id=craft_jinshan.id,
             ),
         )
-        s_ship4.status = "graduated"
+        _graduate(s_ship4, 22)
         db.commit()
         s_ship5 = crud.create_apprenticeship(
             db,
@@ -447,7 +525,20 @@ def seed():
                 craft_id=craft_jinshan.id,
             ),
         )
-        print(f"已创建金缮谱系 {5} 条师徒关系")
+        print(f"已创建金缮谱系 {5} 条师徒关系（近5年出师：s_ship1~4，共4人）")
+
+        guji_gen1 = crud.create_artisan(
+            db,
+            schemas.ArtisanCreate(
+                name="韦瀚章",
+                title="古籍修复师",
+                craft_id=craft_guji.id,
+                biography="原国家图书馆古籍修复组老技师，现年八十七岁，从事古籍修复六十余年。曾主持《永乐大典》残卷、敦煌写经等多项国宝级修复工程。因年事已高，近年无力收徒，所会技艺恐成绝响。",
+                is_representative=True,
+                generation=1,
+            ),
+        )
+        print(f"已创建濒危技艺传承人: {guji_gen1.name}（仅存1人，无徒弟）")
 
         work1 = crud.create_work(
             db,
@@ -533,33 +624,104 @@ def seed():
             ),
         )
 
+        juci_stage_1_id = crud.get_stages_by_craft(db, craft_juci.id)[0].id
         work5 = crud.create_work(
             db,
             schemas.WorkCreate(
                 artisan_id=juci_gen3c.id,
                 craft_id=craft_juci.id,
-                stage_id=crud.get_stages_by_craft(db, craft_juci.id)[0].id,
+                stage_id=juci_stage_1_id,
                 title="入门练习·铜钉锔小瓷碟",
                 description="入门阶段练习作品，白瓷小碟一分为二，以铜锔钉四枚固定，对缝基本平整。",
             ),
         )
+        crud.create_work_assessment(
+            db,
+            schemas.WorkAssessmentCreate(
+                work_id=work5.id,
+                assessor_id=juci_gen2a.id,
+                grade="乙上品",
+                score=68,
+                comment="初学之作，钻孔略有参差，对缝稍欠严整，已具初形。",
+            ),
+        )
+        work5b = crud.create_work(
+            db,
+            schemas.WorkCreate(
+                artisan_id=juci_gen3c.id,
+                craft_id=craft_juci.id,
+                stage_id=juci_stage_1_id,
+                title="入门习作·锔青花小杯",
+                description="青花茶杯杯身一裂，以铜锔钉两枚修复，钻孔较第一件工整。",
+            ),
+        )
+        crud.create_work_assessment(
+            db,
+            schemas.WorkAssessmentCreate(
+                work_id=work5b.id,
+                assessor_id=juci_gen2a.id,
+                grade="甲下品",
+                score=76,
+                comment="进步明显，钻孔精准，锔钉嵌入牢固，可入下一阶段。",
+            ),
+        )
+        print(f"张木匠入门阶段作品 2 件（达到required_works=2，可进阶考核）")
 
+        js_stage_1_id = crud.get_stages_by_craft(db, craft_jinshan.id)[0].id
         work6 = crud.create_work(
             db,
             schemas.WorkCreate(
                 artisan_id=js_gen4a.id,
                 craft_id=craft_jinshan.id,
-                stage_id=crud.get_stages_by_craft(db, craft_jinshan.id)[1].id,
-                title="学徒习作·金缮紫砂小壶",
-                description="学徒阶段作品，紫砂壶盖纽磕损修复，金缮敷饰，金线简洁有力。",
+                stage_id=js_stage_1_id,
+                title="入门习作·金缮紫砂小壶",
+                description="入门阶段作品，紫砂壶盖纽磕损修复，金缮敷饰，金线简洁有力。",
             ),
         )
+        crud.create_work_assessment(
+            db,
+            schemas.WorkAssessmentCreate(
+                work_id=work6.id,
+                assessor_id=js_gen3a.id,
+                grade="乙上品",
+                score=66,
+                comment="漆层稍厚，金粉敷饰尚可，再做多件打磨手感。",
+            ),
+        )
+        work6b = crud.create_work(
+            db,
+            schemas.WorkCreate(
+                artisan_id=js_gen4a.id,
+                craft_id=craft_jinshan.id,
+                stage_id=js_stage_1_id,
+                title="入门习作二·金缮白瓷小杯",
+                description="白瓷茶杯口沿磕损，以金缮修复。",
+            ),
+        )
+        crud.create_work_assessment(
+            db,
+            schemas.WorkAssessmentCreate(
+                work_id=work6b.id,
+                assessor_id=js_gen3a.id,
+                grade="乙上品",
+                score=68,
+                comment="金饰分寸得当，较前作手感更佳。",
+            ),
+        )
+        print(f"苏浣砂入门阶段作品 2 件（达到required_works=2，可进阶考核）")
 
-        print(f"已创建 {6} 件传习作品及评定记录")
+        print(f"已创建 {8} 件传习作品及评定记录")
         print("\n=== 种子数据初始化完成 ===")
-        print(f"技艺门类: 锔瓷、金缮")
+        print(f"技艺门类: 锔瓷（良好）、金缮（关注）、古籍修复（濒危样例）")
         print(f"锔瓷传承谱系: 陈敬之(1代) → 陈守仁、王德福(2代) → 陈锡良、李巧云、张木匠(3代) → 陈念祖、赵青瓷(4代)")
         print(f"金缮传承谱系: 林清源(1代) → 林继昌、郑慧娘(2代) → 林墨白、周蕴玉(3代) → 苏浣砂(4代)")
+        print(f"古籍修复谱系: 韦瀚章(1代，仅存1人，无徒弟，濒危样例)")
+        print("\n可通过以下接口测试新功能：")
+        print("  GET /crafts/3/health         - 古籍修复传承健康度（应为濒危）")
+        print("  GET /crafts/endangered        - 濒危预警名单")
+        print("  GET /grade-rules              - 作品等级评分规则")
+        print(f"  GET /apprenticeships/{ship5.id}/assessment-detail - 张木匠入门考核明细（应已达标可进阶）")
+        print(f"  GET /apprenticeships/{s_ship5.id}/assessment-detail - 苏浣砂学徒考核明细（作品未达标）")
 
     finally:
         db.close()
