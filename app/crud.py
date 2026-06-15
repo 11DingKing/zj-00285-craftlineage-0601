@@ -325,7 +325,25 @@ def assess_stage_with_works(
 
 
 def assess_stage(db: Session, apprenticeship_id: int, passed: bool) -> Optional[models.ApprenticeProgress]:
-    return assess_stage_with_works(db, apprenticeship_id, assessor_id=0, force_pass=passed)
+    if not passed:
+        progress = get_current_progress(db, apprenticeship_id)
+        if progress:
+            progress.status = "in_progress"
+            db.commit()
+            db.refresh(progress)
+        return progress
+    detail = get_stage_assessment_detail(db, apprenticeship_id)
+    if not detail:
+        return None
+    if not detail.can_advance:
+        progress = get_current_progress(db, apprenticeship_id)
+        if progress:
+            progress.required_works_met = detail.required_works_met
+            progress.exam_score = detail.exam_score
+            db.commit()
+            db.refresh(progress)
+        return None
+    return assess_stage_with_works(db, apprenticeship_id, assessor_id=0, force_pass=False)
 
 
 def get_work(db: Session, work_id: int) -> Optional[models.Work]:
@@ -383,6 +401,111 @@ def get_root_artisans(db: Session, craft_id: int) -> List[models.Artisan]:
     return roots
 
 
+def _compute_lineage_depth(
+    db: Session,
+    artisan_id: int,
+    craft_id: int,
+    visited: set = None,
+    current_depth: int = 1,
+) -> int:
+    if visited is None:
+        visited = set()
+    if artisan_id in visited:
+        return current_depth
+    visited.add(artisan_id)
+    ships = (
+        db.query(models.Apprenticeship)
+        .filter(
+            models.Apprenticeship.master_id == artisan_id,
+            models.Apprenticeship.craft_id == craft_id,
+        )
+        .all()
+    )
+    if not ships:
+        return current_depth
+    max_child_depth = current_depth
+    for ship in ships:
+        child_depth = _compute_lineage_depth(
+            db, ship.apprentice_id, craft_id, visited.copy(), current_depth + 1
+        )
+        if child_depth > max_child_depth:
+            max_child_depth = child_depth
+    return max_child_depth
+
+
+def compute_true_max_generation(db: Session, craft_id: int) -> int:
+    roots = get_root_artisans(db, craft_id)
+    if not roots:
+        artisans = get_artisans_by_craft(db, craft_id)
+        return 1 if artisans else 0
+    max_depth = 0
+    for root in roots:
+        depth = _compute_lineage_depth(db, root.id, craft_id)
+        if depth > max_depth:
+            max_depth = depth
+    return max_depth
+
+
+def _would_create_cycle(
+    db: Session,
+    master_id: int,
+    apprentice_id: int,
+    craft_id: int,
+) -> bool:
+    if master_id == apprentice_id:
+        return True
+    visited = set()
+    stack = [apprentice_id]
+    while stack:
+        current = stack.pop()
+        if current in visited:
+            continue
+        visited.add(current)
+        if current == master_id:
+            return True
+        ships_as_master = (
+            db.query(models.Apprenticeship)
+            .filter(
+                models.Apprenticeship.master_id == current,
+                models.Apprenticeship.craft_id == craft_id,
+            )
+            .all()
+        )
+        for ship in ships_as_master:
+            if ship.apprentice_id not in visited:
+                stack.append(ship.apprentice_id)
+    return False
+
+
+def get_master_chain(
+    db: Session,
+    apprentice_id: int,
+    craft_id: int,
+) -> List[models.Artisan]:
+    chain = []
+    visited = set()
+    current_id = apprentice_id
+    while current_id and current_id not in visited:
+        visited.add(current_id)
+        ship_as_app = (
+            db.query(models.Apprenticeship)
+            .filter(
+                models.Apprenticeship.apprentice_id == current_id,
+                models.Apprenticeship.craft_id == craft_id,
+            )
+            .first()
+        )
+        if not ship_as_app:
+            break
+        master = get_artisan(db, ship_as_app.master_id)
+        if master:
+            chain.append(master)
+            current_id = master.id
+        else:
+            break
+    return chain
+
+
 def get_apprentices_of(db: Session, master_id: int, craft_id: int) -> List[tuple]:
     ships = (
         db.query(models.Apprenticeship)
@@ -430,8 +553,37 @@ def _lineage_info(db: Session, craft_id: int) -> Tuple[int, bool, int]:
     artisans = get_artisans_by_craft(db, craft_id)
     if not artisans:
         return 0, False, 0
-    max_gen = max((a.generation for a in artisans), default=0)
-    youngest_gen_artisans = [a for a in artisans if a.generation == max_gen]
+    max_gen = compute_true_max_generation(db, craft_id)
+    lineage_tree_artisans = set()
+
+    def collect_artisans_at_depth(artisan_id: int, target_depth: int, visited: set, current_depth: int = 1):
+        if artisan_id in visited:
+            return
+        visited.add(artisan_id)
+        if current_depth == target_depth:
+            lineage_tree_artisans.add(artisan_id)
+            return
+        if current_depth > target_depth:
+            return
+        ships = (
+            db.query(models.Apprenticeship)
+            .filter(
+                models.Apprenticeship.master_id == artisan_id,
+                models.Apprenticeship.craft_id == craft_id,
+            )
+            .all()
+        )
+        for ship in ships:
+            collect_artisans_at_depth(ship.apprentice_id, target_depth, visited, current_depth + 1)
+
+    roots = get_root_artisans(db, craft_id)
+    for root in roots:
+        collect_artisans_at_depth(root.id, max_gen, set(), 1)
+
+    youngest_gen_artisans = [a for a in artisans if a.id in lineage_tree_artisans]
+    if not youngest_gen_artisans:
+        youngest_gen_artisans = artisans
+
     active_masters = 0
     has_next_gen = False
     for a in youngest_gen_artisans:

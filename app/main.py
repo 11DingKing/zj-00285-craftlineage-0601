@@ -137,6 +137,30 @@ def create_apprenticeship(
         raise HTTPException(status_code=404, detail="技艺不存在")
     if master.craft_id != ship.craft_id or apprentice.craft_id != ship.craft_id:
         raise HTTPException(status_code=400, detail="师徒必须同门同艺")
+    if ship.master_id == ship.apprentice_id:
+        raise HTTPException(status_code=400, detail="不能拜自己为师")
+    if crud._would_create_cycle(db, ship.master_id, ship.apprentice_id, ship.craft_id):
+        chain = crud.get_master_chain(db, ship.master_id, ship.craft_id)
+        chain_names = " → ".join([a.name for a in reversed(chain)] + [master.name])
+        raise HTTPException(
+            status_code=400,
+            detail=f"收徒将造成循环师承，禁止建立此关系。若{apprentice.name}成为{master.name}的师父，将形成环路："
+                   f"{chain_names} → {apprentice.name} → ...（环路）",
+        )
+    reverse_existing = (
+        db.query(models.Apprenticeship)
+        .filter(
+            models.Apprenticeship.master_id == ship.apprentice_id,
+            models.Apprenticeship.apprentice_id == ship.master_id,
+            models.Apprenticeship.craft_id == ship.craft_id,
+        )
+        .first()
+    )
+    if reverse_existing:
+        raise HTTPException(
+            status_code=400,
+            detail=f"师承关系冲突：{apprentice.name} 已是 {master.name} 的师父，不能互为师徒",
+        )
     existing = (
         db.query(models.Apprenticeship)
         .filter(
@@ -259,9 +283,23 @@ def assess_current_stage(
     ship = crud.get_apprenticeship(db, apprenticeship_id=apprenticeship_id)
     if not ship:
         raise HTTPException(status_code=404, detail="师徒关系不存在")
+    if passed:
+        detail = crud.get_stage_assessment_detail(db, apprenticeship_id=apprenticeship_id)
+        if not detail:
+            raise HTTPException(status_code=400, detail="当前没有进行中的阶段")
+        if not detail.can_advance:
+            msgs = []
+            if not detail.required_works_met:
+                msgs.append(f"作品数量不足（需{detail.required_works}件，已提交{detail.submitted_works}件）")
+            if detail.exam_score is None or detail.exam_score < crud.PASSING_EXAM_SCORE:
+                msgs.append(f"考核成绩不达标（需≥{crud.PASSING_EXAM_SCORE}分，当前{detail.exam_score if detail.exam_score is not None else '无成绩'}分）")
+            raise HTTPException(
+                status_code=400,
+                detail="；".join(msgs) + "。无法通过简易考核放行，请使用正式考核接口并设置 force_pass=true 特批通过。",
+            )
     progress = crud.assess_stage(db, apprenticeship_id=apprenticeship_id, passed=passed)
     if not progress:
-        raise HTTPException(status_code=400, detail="当前没有进行中的阶段")
+        raise HTTPException(status_code=400, detail="当前没有进行中的阶段或考核条件未满足")
     return progress
 
 
@@ -336,7 +374,14 @@ def list_work_assessments(work_id: int, db: Session = Depends(get_db)):
     return crud.get_work_assessments(db, work_id=work_id)
 
 
-def _build_lineage_node(db: Session, artisan: models.Artisan, craft_id: int) -> schemas.LineageNode:
+def _build_lineage_node(
+    db: Session,
+    artisan: models.Artisan,
+    craft_id: int,
+    visited: set = None,
+) -> schemas.LineageNode:
+    if visited is None:
+        visited = set()
     node = schemas.LineageNode(
         artisan_id=artisan.id,
         name=artisan.name,
@@ -345,6 +390,10 @@ def _build_lineage_node(db: Session, artisan: models.Artisan, craft_id: int) -> 
         is_representative=artisan.is_representative,
         apprentices=[],
     )
+    if artisan.id in visited:
+        node.status = "⚠️循环引用已阻断"
+        return node
+    visited.add(artisan.id)
     ships = (
         db.query(models.Apprenticeship)
         .filter(
@@ -356,7 +405,7 @@ def _build_lineage_node(db: Session, artisan: models.Artisan, craft_id: int) -> 
     for ship in ships:
         apprentice = crud.get_artisan(db, artisan_id=ship.apprentice_id)
         if apprentice:
-            child = _build_lineage_node(db, apprentice, craft_id)
+            child = _build_lineage_node(db, apprentice, craft_id, visited.copy())
             child.status = ship.status
             node.apprentices.append(child)
     return node
@@ -386,7 +435,7 @@ def get_craft_stats(craft_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="技艺不存在")
     artisans = crud.get_artisans_by_craft(db, craft_id=craft_id)
     total_artisans = len(artisans)
-    max_generation = max((a.generation for a in artisans), default=0)
+    max_generation = crud.compute_true_max_generation(db, craft_id=craft_id)
     active_ships = (
         db.query(models.Apprenticeship)
         .filter(
@@ -428,7 +477,7 @@ def list_all_stats(db: Session = Depends(get_db)):
     for craft in crafts:
         artisans = crud.get_artisans_by_craft(db, craft_id=craft.id)
         total_artisans = len(artisans)
-        max_generation = max((a.generation for a in artisans), default=0)
+        max_generation = crud.compute_true_max_generation(db, craft_id=craft.id)
         active_ships = (
             db.query(models.Apprenticeship)
             .filter(
