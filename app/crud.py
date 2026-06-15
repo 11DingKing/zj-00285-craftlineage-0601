@@ -249,8 +249,10 @@ def get_stage_assessment_detail(
         work_details.append(wd)
     req_met = submitted >= stage.required_works
     exam = compute_exam_score(avg, stage.required_works, submitted)
-    can_adv = req_met and (exam is not None and exam >= PASSING_EXAM_SCORE)
-    return schemas.StageAssessmentDetail(
+    course_progress = get_stage_course_progress(db, apprenticeship_id, stage.id)
+    courses_met = course_progress.all_required_completed
+    can_adv = req_met and courses_met and (exam is not None and exam >= PASSING_EXAM_SCORE)
+    detail = schemas.StageAssessmentDetail(
         stage_id=stage.id,
         stage_name=stage.name,
         required_works=stage.required_works,
@@ -262,6 +264,8 @@ def get_stage_assessment_detail(
         can_advance=can_adv,
         works=work_details,
     )
+    detail.course_progress = course_progress
+    return detail
 
 
 def assess_stage_with_works(
@@ -313,11 +317,12 @@ def assess_stage_with_works(
                 ship.status = "graduated"
                 ship.end_date = datetime.utcnow()
                 apprentice = get_artisan(db, ship.apprentice_id)
-                if apprentice and apprentice.generation <= 0:
+                if apprentice:
                     master = get_artisan(db, ship.master_id)
-                    if master:
+                    if master and apprentice.generation <= master.generation:
                         apprentice.generation = master.generation + 1
                 db.commit()
+                generate_graduation_certificate(db, apprenticeship_id)
         return progress
     db.commit()
     db.refresh(progress)
@@ -834,4 +839,425 @@ def get_endangered_alert_list(db: Session, threshold: float = WATCHLIST_THRESHOL
         watchlist_count=watchlist_count,
         healthy_count=healthy_count,
         alerts=alerts,
+    )
+
+
+def create_course(db: Session, course: schemas.CourseCreate) -> models.Course:
+    db_course = models.Course(**course.model_dump())
+    db.add(db_course)
+    db.commit()
+    db.refresh(db_course)
+    return db_course
+
+
+def get_course(db: Session, course_id: int) -> Optional[models.Course]:
+    return db.query(models.Course).filter(models.Course.id == course_id).first()
+
+
+def get_course_by_code(db: Session, craft_id: int, code: str) -> Optional[models.Course]:
+    return (
+        db.query(models.Course)
+        .filter(
+            models.Course.craft_id == craft_id,
+            models.Course.code == code,
+        )
+        .first()
+    )
+
+
+def get_courses_by_craft(db: Session, craft_id: int) -> List[models.Course]:
+    return (
+        db.query(models.Course)
+        .filter(models.Course.craft_id == craft_id)
+        .order_by(models.Course.id)
+        .all()
+    )
+
+
+def update_course(
+    db: Session, course_id: int, course_data: dict
+) -> Optional[models.Course]:
+    course = get_course(db, course_id)
+    if not course:
+        return None
+    for key, value in course_data.items():
+        if hasattr(course, key) and value is not None:
+            setattr(course, key, value)
+    db.commit()
+    db.refresh(course)
+    return course
+
+
+def delete_course(db: Session, course_id: int) -> bool:
+    course = get_course(db, course_id)
+    if not course:
+        return False
+    db.delete(course)
+    db.commit()
+    return True
+
+
+def add_course_to_stage(
+    db: Session, stage_id: int, stage_course: schemas.StageCourseCreate
+) -> models.StageCourse:
+    db_sc = models.StageCourse(stage_id=stage_id, **stage_course.model_dump())
+    db.add(db_sc)
+    db.commit()
+    db.refresh(db_sc)
+    return db_sc
+
+
+def get_stage_course(db: Session, stage_course_id: int) -> Optional[models.StageCourse]:
+    return (
+        db.query(models.StageCourse)
+        .filter(models.StageCourse.id == stage_course_id)
+        .first()
+    )
+
+
+def get_stage_courses(db: Session, stage_id: int) -> List[models.StageCourse]:
+    return (
+        db.query(models.StageCourse)
+        .filter(models.StageCourse.stage_id == stage_id)
+        .order_by(models.StageCourse.order_index)
+        .all()
+    )
+
+
+def update_stage_course(
+    db: Session, stage_course_id: int, data: dict
+) -> Optional[models.StageCourse]:
+    sc = get_stage_course(db, stage_course_id)
+    if not sc:
+        return None
+    for key, value in data.items():
+        if hasattr(sc, key) and value is not None:
+            setattr(sc, key, value)
+    db.commit()
+    db.refresh(sc)
+    return sc
+
+
+def remove_course_from_stage(db: Session, stage_course_id: int) -> bool:
+    sc = get_stage_course(db, stage_course_id)
+    if not sc:
+        return False
+    db.delete(sc)
+    db.commit()
+    return True
+
+
+def create_teaching_record(
+    db: Session, record: schemas.TeachingRecordCreate
+) -> models.TeachingRecord:
+    db_rec = models.TeachingRecord(**record.model_dump())
+    db.add(db_rec)
+    db.commit()
+    db.refresh(db_rec)
+    return db_rec
+
+
+def get_teaching_record(
+    db: Session, record_id: int
+) -> Optional[models.TeachingRecord]:
+    return (
+        db.query(models.TeachingRecord)
+        .filter(models.TeachingRecord.id == record_id)
+        .first()
+    )
+
+
+def get_teaching_records_by_apprenticeship(
+    db: Session, apprenticeship_id: int, stage_course_id: Optional[int] = None
+) -> List[models.TeachingRecord]:
+    q = db.query(models.TeachingRecord).filter(
+        models.TeachingRecord.apprenticeship_id == apprenticeship_id
+    )
+    if stage_course_id:
+        q = q.filter(models.TeachingRecord.stage_course_id == stage_course_id)
+    return q.order_by(models.TeachingRecord.taught_date.desc()).all()
+
+
+def get_course_completed_hours(
+    db: Session, apprenticeship_id: int, stage_course_id: int
+) -> int:
+    records = get_teaching_records_by_apprenticeship(
+        db, apprenticeship_id, stage_course_id
+    )
+    total = 0
+    for r in records:
+        if r.apprentice_status in ("mastered", "passed", "taught"):
+            total += r.hours_taught
+    return total
+
+
+def get_course_completed_works(
+    db: Session, apprenticeship_id: int, stage_course_id: int
+) -> int:
+    stage_course = get_stage_course(db, stage_course_id)
+    if not stage_course:
+        return 0
+    ship = get_apprenticeship(db, apprenticeship_id)
+    if not ship:
+        return 0
+    works = (
+        db.query(models.Work)
+        .filter(
+            models.Work.artisan_id == ship.apprentice_id,
+            models.Work.craft_id == ship.craft_id,
+            models.Work.stage_id == stage_course.stage_id,
+        )
+        .all()
+    )
+    return len(works)
+
+
+def is_stage_course_completed(
+    db: Session, apprenticeship_id: int, stage_course_id: int
+) -> bool:
+    sc = get_stage_course(db, stage_course_id)
+    if not sc:
+        return False
+    if not sc.is_required:
+        return True
+    hours_done = get_course_completed_hours(db, apprenticeship_id, stage_course_id)
+    works_done = get_course_completed_works(db, apprenticeship_id, stage_course_id)
+    hours_ok = hours_done >= sc.hours_required if sc.hours_required > 0 else True
+    works_ok = works_done >= sc.min_practical_works if sc.min_practical_works > 0 else True
+    return hours_ok and works_ok
+
+
+def get_stage_course_progress(
+    db: Session, apprenticeship_id: int, stage_id: int
+) -> schemas.StageCourseProgress:
+    stage = db.query(models.Stage).filter(models.Stage.id == stage_id).first()
+    if not stage:
+        return schemas.StageCourseProgress(
+            stage_id=stage_id,
+            stage_name="未知阶段",
+            total_courses=0,
+            required_courses=0,
+            completed_courses=0,
+            total_hours_required=0,
+            total_hours_completed=0,
+            all_required_completed=True,
+            progress_items=[],
+        )
+    stage_courses = get_stage_courses(db, stage_id)
+    items = []
+    total_required = 0
+    completed_required = 0
+    total_hours_req = 0
+    total_hours_done = 0
+    for sc in stage_courses:
+        course = get_course(db, sc.course_id)
+        course_name = course.name if course else "未知课目"
+        course_code = course.code if course else ""
+        hours_done = get_course_completed_hours(db, apprenticeship_id, sc.id)
+        works_done = get_course_completed_works(db, apprenticeship_id, sc.id)
+        completed = is_stage_course_completed(db, apprenticeship_id, sc.id)
+        if sc.is_required:
+            total_required += 1
+            total_hours_req += sc.hours_required
+            total_hours_done += min(hours_done, sc.hours_required)
+            if completed:
+                completed_required += 1
+        if hours_done >= sc.hours_required and works_done >= sc.min_practical_works:
+            status = "已完成"
+        elif hours_done > 0 or works_done > 0:
+            status = "进行中"
+        else:
+            status = "未开始"
+        items.append(
+            schemas.CourseProgressItem(
+                stage_course_id=sc.id,
+                course_name=course_name,
+                course_code=course_code,
+                is_required=sc.is_required,
+                hours_required=sc.hours_required,
+                hours_completed=hours_done,
+                practical_requirements=sc.practical_requirements,
+                min_practical_works=sc.min_practical_works,
+                completed_works=works_done,
+                status=status,
+                can_advance=completed,
+            )
+        )
+    all_done = completed_required >= total_required if total_required > 0 else True
+    return schemas.StageCourseProgress(
+        stage_id=stage.id,
+        stage_name=stage.name,
+        total_courses=len(stage_courses),
+        required_courses=total_required,
+        completed_courses=completed_required,
+        total_hours_required=total_hours_req,
+        total_hours_completed=total_hours_done,
+        all_required_completed=all_done,
+        progress_items=items,
+    )
+
+
+def _generate_certificate_no(db: Session, craft: models.Craft, artisan: models.Artisan) -> str:
+    import uuid
+    short_id = uuid.uuid4().hex[:8].upper()
+    craft_code = craft.code.upper() if craft.code else "CRAFT"
+    year = datetime.utcnow().strftime("%Y")
+    return f"{craft_code}-{year}-{artisan.id:04d}-{short_id}"
+
+
+def generate_graduation_certificate(
+    db: Session, apprenticeship_id: int
+) -> Optional[models.GraduationCertificate]:
+    ship = get_apprenticeship(db, apprenticeship_id)
+    if not ship:
+        return None
+    existing = (
+        db.query(models.GraduationCertificate)
+        .filter(
+            models.GraduationCertificate.apprenticeship_id == apprenticeship_id
+        )
+        .first()
+    )
+    if existing:
+        return existing
+    artisan = get_artisan(db, ship.apprentice_id)
+    master = get_artisan(db, ship.master_id)
+    craft = get_craft(db, ship.craft_id)
+    if not artisan or not master or not craft:
+        return None
+    master_chain = get_master_chain(db, ship.apprentice_id, ship.craft_id)
+    lineage_names = []
+    for a in reversed(master_chain):
+        lineage_names.append(a.name)
+    lineage_names.append(artisan.name)
+    lineage_path = " → ".join(lineage_names)
+    all_progress = get_all_progress(db, apprenticeship_id)
+    scores = [p.exam_score for p in all_progress if p.exam_score is not None]
+    overall_score = round(sum(scores) / len(scores)) if scores else None
+    cert_no = _generate_certificate_no(db, craft, artisan)
+    gen = artisan.generation if artisan.generation > 0 else (master.generation + 1 if master else 1)
+    cert = models.GraduationCertificate(
+        certificate_no=cert_no,
+        apprenticeship_id=apprenticeship_id,
+        artisan_id=artisan.id,
+        craft_id=craft.id,
+        master_id=master.id,
+        generation=gen,
+        lineage_path=lineage_path,
+        overall_score=overall_score,
+        issued_at=datetime.utcnow(),
+    )
+    db.add(cert)
+    db.commit()
+    db.refresh(cert)
+    return cert
+
+
+def get_certificate_by_no(
+    db: Session, certificate_no: str
+) -> Optional[models.GraduationCertificate]:
+    return (
+        db.query(models.GraduationCertificate)
+        .filter(models.GraduationCertificate.certificate_no == certificate_no)
+        .first()
+    )
+
+
+def get_certificate_by_apprenticeship(
+    db: Session, apprenticeship_id: int
+) -> Optional[models.GraduationCertificate]:
+    return (
+        db.query(models.GraduationCertificate)
+        .filter(
+            models.GraduationCertificate.apprenticeship_id == apprenticeship_id
+        )
+        .first()
+    )
+
+
+def get_certificate_detail(
+    db: Session, certificate_no: str
+) -> Optional[schemas.CertificateDetail]:
+    cert = get_certificate_by_no(db, certificate_no)
+    if not cert:
+        return None
+    artisan = get_artisan(db, cert.artisan_id)
+    master = get_artisan(db, cert.master_id)
+    craft = get_craft(db, cert.craft_id)
+    if not artisan or not master or not craft:
+        return None
+    master_chain = get_master_chain(db, cert.artisan_id, cert.craft_id)
+    lineage_chain = []
+    for a in reversed(master_chain):
+        lineage_chain.append(
+            schemas.CertificateLineageNode(
+                artisan_id=a.id,
+                name=a.name,
+                title=a.title,
+                generation=a.generation,
+                is_representative=a.is_representative,
+            )
+        )
+    lineage_chain.append(
+        schemas.CertificateLineageNode(
+            artisan_id=artisan.id,
+            name=artisan.name,
+            title=artisan.title,
+            generation=artisan.generation,
+            is_representative=artisan.is_representative,
+        )
+    )
+    works = get_works_by_artisan(db, cert.artisan_id)
+    assessed_works = []
+    for w in works:
+        if w.assessments:
+            stage_name = None
+            if w.stage_id:
+                stage = db.query(models.Stage).filter(models.Stage.id == w.stage_id).first()
+                if stage:
+                    stage_name = stage.name
+            w_item = schemas.CertificateWorkItem(
+                work_id=w.id,
+                title=w.title,
+                stage_name=stage_name,
+                created_at=w.created_at,
+                assessments=[
+                    schemas.WorkAssessment(
+                        id=a.id,
+                        work_id=a.work_id,
+                        assessor_id=a.assessor_id,
+                        grade=a.grade,
+                        score=a.score,
+                        comment=a.comment,
+                        assessed_at=a.assessed_at,
+                    )
+                    for a in w.assessments
+                ],
+            )
+            assessed_works.append(w_item)
+    all_progress = get_all_progress(db, cert.apprenticeship_id)
+    stage_records = []
+    for p in all_progress:
+        stage = db.query(models.Stage).filter(models.Stage.id == p.stage_id).first()
+        stage_records.append({
+            "stage_id": p.stage_id,
+            "stage_name": stage.name if stage else "未知",
+            "status": p.status,
+            "exam_score": p.exam_score,
+            "started_at": p.started_at,
+            "completed_at": p.completed_at,
+        })
+    return schemas.CertificateDetail(
+        certificate_no=cert.certificate_no,
+        artisan_name=artisan.name,
+        artisan_title=artisan.title,
+        craft_name=craft.name,
+        master_name=master.name,
+        generation=cert.generation,
+        issued_at=cert.issued_at,
+        overall_score=cert.overall_score,
+        lineage_path=cert.lineage_path or "",
+        lineage_chain=lineage_chain,
+        stage_records=stage_records,
+        assessed_works=assessed_works,
     )

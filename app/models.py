@@ -80,6 +80,10 @@ class Stage(Base):
     requirements = relationship(
         "StageRequirement", back_populates="stage", cascade="all, delete-orphan"
     )
+    stage_courses = relationship(
+        "StageCourse", back_populates="stage", cascade="all, delete-orphan",
+        order_by="StageCourse.order_index"
+    )
 
 
 class StageRequirement(Base):
@@ -144,3 +148,85 @@ class WorkAssessment(Base):
 
     work = relationship("Work", back_populates="assessments")
     assessor = relationship("Artisan", foreign_keys=[assessor_id])
+
+
+class Course(Base):
+    __tablename__ = "courses"
+
+    id = Column(Integer, primary_key=True, index=True)
+    craft_id = Column(Integer, ForeignKey("crafts.id"), nullable=False)
+    name = Column(String(200), nullable=False)
+    code = Column(String(50), nullable=False)
+    description = Column(Text)
+    course_type = Column(String(20), default="practical")
+    default_hours = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    craft = relationship("Craft")
+    stage_courses = relationship("StageCourse", back_populates="course")
+
+
+class StageCourse(Base):
+    __tablename__ = "stage_courses"
+
+    id = Column(Integer, primary_key=True, index=True)
+    stage_id = Column(Integer, ForeignKey("stages.id"), nullable=False)
+    course_id = Column(Integer, ForeignKey("courses.id"), nullable=False)
+    order_index = Column(Integer, default=0)
+    hours_required = Column(Integer, default=0)
+    practical_requirements = Column(Text)
+    is_required = Column(Boolean, default=True)
+    min_practical_works = Column(Integer, default=0)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    stage = relationship("Stage", back_populates="stage_courses")
+    course = relationship("Course", back_populates="stage_courses")
+    teaching_records = relationship(
+        "TeachingRecord", back_populates="stage_course"
+    )
+
+
+class TeachingRecord(Base):
+    __tablename__ = "teaching_records"
+
+    id = Column(Integer, primary_key=True, index=True)
+    apprenticeship_id = Column(
+        Integer, ForeignKey("apprenticeships.id"), nullable=False
+    )
+    stage_course_id = Column(
+        Integer, ForeignKey("stage_courses.id"), nullable=False
+    )
+    teacher_id = Column(Integer, ForeignKey("artisans.id"), nullable=False)
+    taught_date = Column(DateTime, default=datetime.utcnow)
+    content_summary = Column(Text)
+    hours_taught = Column(Integer, default=0)
+    apprentice_status = Column(String(20), default="taught")
+    performance_note = Column(Text)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    apprenticeship = relationship("Apprenticeship")
+    stage_course = relationship("StageCourse", back_populates="teaching_records")
+    teacher = relationship("Artisan", foreign_keys=[teacher_id])
+
+
+class GraduationCertificate(Base):
+    __tablename__ = "graduation_certificates"
+
+    id = Column(Integer, primary_key=True, index=True)
+    certificate_no = Column(String(50), unique=True, nullable=False, index=True)
+    apprenticeship_id = Column(
+        Integer, ForeignKey("apprenticeships.id"), nullable=False
+    )
+    artisan_id = Column(Integer, ForeignKey("artisans.id"), nullable=False)
+    craft_id = Column(Integer, ForeignKey("crafts.id"), nullable=False)
+    master_id = Column(Integer, ForeignKey("artisans.id"), nullable=False)
+    generation = Column(Integer, default=1)
+    issued_at = Column(DateTime, default=datetime.utcnow)
+    lineage_path = Column(Text)
+    overall_score = Column(Integer)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    apprenticeship = relationship("Apprenticeship")
+    artisan = relationship("Artisan", foreign_keys=[artisan_id])
+    master = relationship("Artisan", foreign_keys=[master_id])
+    craft = relationship("Craft")

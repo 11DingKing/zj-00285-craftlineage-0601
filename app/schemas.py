@@ -214,6 +214,32 @@ class GradeScoreRule(BaseModel):
     description: str
 
 
+class CourseProgressItem(BaseModel):
+    stage_course_id: int
+    course_name: str
+    course_code: str
+    is_required: bool
+    hours_required: int
+    hours_completed: int
+    practical_requirements: Optional[str] = None
+    min_practical_works: int
+    completed_works: int
+    status: str
+    can_advance: bool
+
+
+class StageCourseProgress(BaseModel):
+    stage_id: int
+    stage_name: str
+    total_courses: int
+    required_courses: int
+    completed_courses: int
+    total_hours_required: int
+    total_hours_completed: int
+    all_required_completed: bool
+    progress_items: List[CourseProgressItem] = []
+
+
 class StageAssessmentDetail(BaseModel):
     stage_id: int
     stage_name: str
@@ -225,6 +251,7 @@ class StageAssessmentDetail(BaseModel):
     required_works_met: bool
     can_advance: bool
     works: List[WorkDetail] = []
+    course_progress: Optional[StageCourseProgress] = None
 
 
 class HeritageHealthDimension(BaseModel):
@@ -282,3 +309,142 @@ class ExamAssessRequest(BaseModel):
     assessor_id: int
     force_pass: Optional[bool] = False
     comment: Optional[str] = None
+
+
+class CourseBase(BaseModel):
+    name: str
+    code: str
+    description: Optional[str] = None
+    course_type: str = "practical"
+    default_hours: int = 0
+
+
+class CourseCreate(CourseBase):
+    craft_id: int
+
+
+class Course(CourseBase):
+    id: int
+    craft_id: int
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class CourseDetail(Course):
+    craft: Optional[Craft] = None
+
+
+class StageCourseBase(BaseModel):
+    course_id: int
+    order_index: int = 0
+    hours_required: int = 0
+    practical_requirements: Optional[str] = None
+    is_required: bool = True
+    min_practical_works: int = 0
+
+
+class StageCourseCreate(StageCourseBase):
+    pass
+
+
+class StageCourse(StageCourseBase):
+    id: int
+    stage_id: int
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class StageCourseDetail(StageCourse):
+    course: Optional[Course] = None
+
+
+class StageWithCourses(Stage):
+    stage_courses: List[StageCourseDetail] = []
+
+
+class TeachingRecordBase(BaseModel):
+    apprenticeship_id: int
+    stage_course_id: int
+    teacher_id: int
+    content_summary: Optional[str] = None
+    hours_taught: int = 0
+    apprentice_status: str = "taught"
+    performance_note: Optional[str] = None
+
+
+class TeachingRecordCreate(TeachingRecordBase):
+    pass
+
+
+class TeachingRecord(TeachingRecordBase):
+    id: int
+    taught_date: datetime
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class TeachingRecordDetail(TeachingRecord):
+    teacher: Optional[Artisan] = None
+    stage_course: Optional[StageCourseDetail] = None
+
+
+class GraduationCertificateBase(BaseModel):
+    pass
+
+
+class GraduationCertificateCreate(GraduationCertificateBase):
+    apprenticeship_id: int
+
+
+class GraduationCertificate(GraduationCertificateBase):
+    id: int
+    certificate_no: str
+    apprenticeship_id: int
+    artisan_id: int
+    craft_id: int
+    master_id: int
+    generation: int
+    issued_at: datetime
+    lineage_path: Optional[str] = None
+    overall_score: Optional[int] = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class CertificateLineageNode(BaseModel):
+    artisan_id: int
+    name: str
+    title: Optional[str] = None
+    generation: int
+    is_representative: bool
+
+
+class CertificateWorkItem(BaseModel):
+    work_id: int
+    title: str
+    stage_name: Optional[str] = None
+    created_at: datetime
+    assessments: List[WorkAssessment] = []
+
+
+class CertificateDetail(BaseModel):
+    certificate_no: str
+    artisan_name: str
+    artisan_title: Optional[str] = None
+    craft_name: str
+    master_name: str
+    generation: int
+    issued_at: datetime
+    overall_score: Optional[int] = None
+    lineage_path: str
+    lineage_chain: List[CertificateLineageNode] = []
+    stage_records: List[dict] = []
+    assessed_works: List[CertificateWorkItem] = []
